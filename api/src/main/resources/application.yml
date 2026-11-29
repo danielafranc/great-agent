@@ -1,9 +1,20 @@
 spring:
   application:
     name: orchestrator-api
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/orchestrator}
+    username: ${DB_USER:orchestrator}
+    password: ${DB_PASSWORD:orchestrator}
+  flyway:
+    # Migrations live in core so the api and the worker share one schema definition.
+    locations: classpath:db/migration
 
 server:
   port: 8080
+
+orchestrator:
+  jobs:
+    max-attempts: 3
 
 management:
   endpoints:
