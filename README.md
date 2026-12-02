@@ -7,8 +7,9 @@ The goal of the project is to show how a distributed system behaves when somethi
 idempotent job creation, at-least-once delivery with idempotent effects, retries, dead-letter
 handling, worker crash recovery and end-to-end tracing.
 
-> **Status: stage 0 (foundations).** The services start and report health, but no job logic exists
-> yet. See [docs/adr](docs/adr) for the decisions made so far.
+> **Status: stage 1 (end-to-end skeleton), in progress.** The api accepts jobs idempotently
+> (`POST /jobs`) and a transactional outbox relays them to RabbitMQ. Workers do not consume yet.
+> See [docs/adr](docs/adr) for the decisions made so far.
 
 ## Layout
 
@@ -41,6 +42,14 @@ mvn -pl worker spring-boot:run    # http://localhost:8081/actuator/health
 
 RabbitMQ management UI: http://localhost:15672 (user and password `orchestrator` unless you
 override them in `.env`).
+
+If a port is already taken on your machine (for example by a local PostgreSQL or web server), point
+the api elsewhere with environment variables:
+
+```bash
+DB_URL=jdbc:postgresql://localhost:55432/orchestrator RABBITMQ_PORT=5673 \
+  mvn -pl api spring-boot:run -Dspring-boot.run.arguments=--server.port=18080
+```
 
 At this stage Compose starts the infrastructure only. The services themselves join the Compose
 file in a later stage.

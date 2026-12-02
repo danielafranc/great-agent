@@ -8,6 +8,13 @@ spring:
   flyway:
     # Migrations live in core so the api and the worker share one schema definition.
     locations: classpath:db/migration
+  rabbitmq:
+    host: ${RABBITMQ_HOST:localhost}
+    port: ${RABBITMQ_PORT:5672}
+    username: ${RABBITMQ_USER:orchestrator}
+    password: ${RABBITMQ_PASSWORD:orchestrator}
+    # Lets the relay wait until the broker has accepted each message (ADR-0004).
+    publisher-confirm-type: simple
 
 server:
   port: 8080
@@ -15,6 +22,12 @@ server:
 orchestrator:
   jobs:
     max-attempts: 3
+  outbox:
+    relay:
+      enabled: true
+      poll-interval: PT0.5S
+      batch-size: 100
+      confirm-timeout: PT5S
 
 management:
   endpoints:

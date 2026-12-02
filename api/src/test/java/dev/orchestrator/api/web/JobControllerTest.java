@@ -1,14 +1,19 @@
 package dev.orchestrator.api.web;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.jayway.jsonpath.JsonPath;
 import dev.orchestrator.api.TestcontainersConfiguration;
 import dev.orchestrator.core.job.JobSpec;
 import dev.orchestrator.core.job.SubmitJobService;
+import dev.orchestrator.core.messaging.JobMessages;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
@@ -17,6 +22,8 @@ import java.util.concurrent.Future;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.amqp.core.Message;
+import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
@@ -45,6 +52,7 @@ class JobControllerTest {
     @Autowired WebApplicationContext context;
     @Autowired JdbcTemplate jdbc;
     @Autowired SubmitJobService submitJobService;
+    @Autowired RabbitTemplate rabbit;
     MockMvc mvc;
 
     @BeforeEach
@@ -131,5 +139,25 @@ class JobControllerTest {
         } catch (Exception e) {
             throw new AssertionError("a concurrent submit failed", e);
         }
+    }
+
+    /**
+     * F04 end to end: the HTTP call only writes to PostgreSQL, and the scheduled relay is what moves
+     * the message to RabbitMQ. Other tests share this queue, so this one looks for its own job id.
+     */
+    @Test
+    void acceptedJobReachesTheQueueThroughTheRelay() throws Exception {
+        MvcResult result = postJob("story-e2e", BODY);
+        String jobId = JsonPath.read(result.getResponse().getContentAsString(), "$.jobId");
+
+        long deadline = System.nanoTime() + Duration.ofSeconds(10).toNanos();
+        boolean found = false;
+        while (!found && System.nanoTime() < deadline) {
+            Message message = rabbit.receive(JobMessages.QUEUED_QUEUE, 500);
+            found = message != null
+                    && new String(message.getBody(), StandardCharsets.UTF_8).contains(jobId);
+        }
+
+        assertTrue(found, "JobQueued message for " + jobId + " should reach " + JobMessages.QUEUED_QUEUE);
     }
 }

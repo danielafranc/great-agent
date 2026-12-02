@@ -1,5 +1,6 @@
 package dev.orchestrator.api.persistence;
 
+import dev.orchestrator.api.outbox.JdbcOutbox;
 import dev.orchestrator.core.job.DuplicateIdempotencyKeyException;
 import dev.orchestrator.core.job.Job;
 import dev.orchestrator.core.job.JobEvent;
@@ -7,6 +8,7 @@ import dev.orchestrator.core.job.JobId;
 import dev.orchestrator.core.job.JobRepository;
 import dev.orchestrator.core.job.JobSpec;
 import dev.orchestrator.core.job.JobStatus;
+import dev.orchestrator.core.messaging.JobMessages;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
@@ -31,9 +33,11 @@ public class JdbcJobRepository implements JobRepository {
             """;
 
     private final JdbcTemplate jdbc;
+    private final JdbcOutbox outbox;
 
-    public JdbcJobRepository(JdbcTemplate jdbc) {
+    public JdbcJobRepository(JdbcTemplate jdbc, JdbcOutbox outbox) {
         this.jdbc = jdbc;
+        this.outbox = outbox;
     }
 
     @Override
@@ -46,7 +50,7 @@ public class JdbcJobRepository implements JobRepository {
         return first(jdbc.query(SELECT_JOB + " WHERE idempotency_key = ?", this::mapJob, idempotencyKey));
     }
 
-    /** The job row and its events commit together or not at all. */
+    /** The job row, its events and its outbox messages commit together or not at all. */
     @Override
     @Transactional
     public void insert(Job job) {
@@ -74,6 +78,8 @@ public class JdbcJobRepository implements JobRepository {
                     event.jobId().value(), event.type().name(),
                     event.from() == null ? null : event.from().name(), event.to().name(),
                     event.detail(), ts(event.occurredAt()));
+            // Same transaction as the job row: a job never exists without its message (ADR-0003).
+            JobMessages.forEvent(event).ifPresent(outbox::append);
         }
     }
 
