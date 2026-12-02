@@ -16,6 +16,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 @SpringBootTest
 @Import(TestcontainersConfiguration.class)
@@ -27,10 +29,58 @@ class JdbcJobRepositoryTest {
 
     @Autowired JdbcJobRepository repository;
     @Autowired JdbcTemplate jdbc;
+    @Autowired PlatformTransactionManager txManager;
 
     @BeforeEach
     void clean() {
         jdbc.update("DELETE FROM jobs");
+        jdbc.update("DELETE FROM outbox");
+    }
+
+    private int outboxRowsFor(Job job) {
+        return jdbc.queryForObject("SELECT count(*) FROM outbox WHERE aggregate_id = ?", Integer.class,
+                job.id().value());
+    }
+
+    @Test
+    void insertWritesOneJobQueuedOutboxMessageInTheSameTransaction() {
+        Job job = Job.submit("story-9", SPEC, 3, NOW);
+        repository.insert(job);
+
+        // The scheduled relay may already have published it, so this checks existence, not pending state.
+        var row = jdbc.queryForMap("SELECT type, payload::text AS payload FROM outbox WHERE aggregate_id = ?",
+                job.id().value());
+        assertEquals("JobQueued", row.get("type"));
+        assertEquals("{\"jobId\": \"" + job.id() + "\"}", row.get("payload"),
+                "jsonb normalises spacing, but the content is the job id");
+    }
+
+    @Test
+    void losingDuplicateInsertLeavesNoOutboxMessage() {
+        repository.insert(Job.submit("story-9", SPEC, 3, NOW));
+        Job loser = Job.submit("story-9", SPEC, 3, NOW);
+
+        assertThrows(DuplicateIdempotencyKeyException.class, () -> repository.insert(loser));
+
+        assertEquals(0, outboxRowsFor(loser), "a rolled-back job must not announce itself");
+        assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM outbox", Integer.class));
+    }
+
+    /** Proves the outbox row shares the job's transaction: roll back after the insert, and both vanish. */
+    @Test
+    void rollbackRemovesJobEventsAndOutboxMessageTogether() {
+        Job job = Job.submit("story-9", SPEC, 3, NOW);
+
+        new TransactionTemplate(txManager).executeWithoutResult(status -> {
+            repository.insert(job);
+            assertEquals(1, outboxRowsFor(job), "visible inside the transaction");
+            status.setRollbackOnly();
+        });
+
+        assertTrue(repository.findById(job.id()).isEmpty());
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM job_events WHERE job_id = ?",
+                Integer.class, job.id().value()));
+        assertEquals(0, outboxRowsFor(job));
     }
 
     @Test
